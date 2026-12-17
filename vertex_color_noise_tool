@@ -1,0 +1,212 @@
+"""
+Vertex Color Noise Tool for Autodesk Maya.
+
+Creates a small UI for assigning one shared random value to a selected
+mesh's Red, Green, Blue, or Alpha vertex-color channel.
+
+Run in Maya's Python Script Editor:
+
+    import vertex_color_noise_tool
+    vertex_color_noise_tool.create_vertex_color_ui()
+"""
+
+import random
+
+import maya.cmds as cmds
+
+
+WINDOW_NAME = "vertexColorTool"
+WINDOW_TITLE = "顶点颜色工具"
+COLOR_SET_NAME = "colorSet0"
+
+
+def _get_random_range():
+    """Return the configured random range, or raise ValueError if invalid."""
+    min_value = cmds.floatFieldGrp(
+        "random_range", query=True, value1=True
+    )
+    max_value = cmds.floatFieldGrp(
+        "random_range", query=True, value2=True
+    )
+
+    if min_value >= max_value:
+        raise ValueError("最小值必须小于最大值")
+
+    return min_value, max_value
+
+
+def _get_selected_mesh():
+    """Return the first selected transform's mesh shape, if available."""
+    selected = cmds.ls(selection=True, type="transform") or []
+    if not selected:
+        cmds.warning("请先选择多边形对象")
+        return None
+
+    shapes = cmds.listRelatives(
+        selected[0],
+        shapes=True,
+        noIntermediate=True,
+        type="mesh",
+        fullPath=True,
+    ) or []
+
+    if not shapes:
+        cmds.warning("所选对象没有多边形网格")
+        return None
+
+    return shapes[0]
+
+
+def _ensure_color_set(mesh, representation="RGBA"):
+    """Ensure the mesh has a color set and make it current."""
+    color_sets = cmds.polyColorSet(mesh, query=True, allColorSets=True) or []
+
+    if COLOR_SET_NAME not in color_sets:
+        cmds.polyColorSet(
+            mesh,
+            create=True,
+            colorSet=COLOR_SET_NAME,
+            representation=representation,
+        )
+
+    cmds.polyColorSet(mesh, currentColorSet=True, colorSet=COLOR_SET_NAME)
+
+
+def _get_vertices(mesh):
+    """Return all vertex component names for the given mesh shape."""
+    vertex_count = cmds.polyEvaluate(mesh, vertex=True)
+    return vertex_count, [
+        "{}.vtx[{}]".format(mesh, index)
+        for index in range(vertex_count)
+    ]
+
+
+def _show_result(message):
+    """Display a brief result message in Maya's viewport."""
+    cmds.inViewMessage(
+        amg=message,
+        position="midCenter",
+        fade=True,
+    )
+
+
+def set_uniform_random_channel(*_args):
+    """Set every vertex's selected RGB channel to one random value."""
+    try:
+        min_value, max_value = _get_random_range()
+    except ValueError as error:
+        cmds.warning(str(error))
+        return
+
+    channel_index = cmds.radioButtonGrp(
+        "rgb_channel", query=True, select=True
+    ) - 1
+    channel_names = ("Red", "Green", "Blue")
+    mesh = _get_selected_mesh()
+    if not mesh:
+        return
+
+    _ensure_color_set(mesh)
+    vertex_count, vertices = _get_vertices(mesh)
+    channel_value = random.uniform(min_value, max_value)
+
+    cmds.undoInfo(openChunk=True, chunkName="SetUniformRandomVertexColor")
+    try:
+        for vertex in vertices:
+            current_rgb = cmds.polyColorPerVertex(
+                vertex, query=True, rgb=True
+            ) or [0.0, 0.0, 0.0]
+            current_rgb = list(current_rgb)
+            current_rgb[channel_index] = channel_value
+            cmds.polyColorPerVertex(vertex, rgb=tuple(current_rgb))
+    finally:
+        cmds.undoInfo(closeChunk=True)
+
+    _show_result(
+        "已将{}通道统一设置为{:.2f} ({}顶点)".format(
+            channel_names[channel_index],
+            channel_value,
+            vertex_count,
+        )
+    )
+
+
+def set_uniform_random_alpha(*_args):
+    """Set every vertex's Alpha channel to one random value."""
+    try:
+        min_value, max_value = _get_random_range()
+    except ValueError as error:
+        cmds.warning(str(error))
+        return
+
+    mesh = _get_selected_mesh()
+    if not mesh:
+        return
+
+    _ensure_color_set(mesh, representation="RGBA")
+    vertex_count, vertices = _get_vertices(mesh)
+    alpha_value = random.uniform(min_value, max_value)
+
+    cmds.undoInfo(openChunk=True, chunkName="SetUniformRandomVertexAlpha")
+    try:
+        for vertex in vertices:
+            cmds.polyColorPerVertex(vertex, alpha=alpha_value)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+
+    _show_result(
+        "已将Alpha统一设置为{:.2f} ({}顶点)".format(
+            alpha_value,
+            vertex_count,
+        )
+    )
+
+
+def create_vertex_color_ui():
+    """Create the Vertex Color Tool window."""
+    if cmds.window(WINDOW_NAME, exists=True):
+        cmds.deleteUI(WINDOW_NAME)
+
+    cmds.window(
+        WINDOW_NAME,
+        title=WINDOW_TITLE,
+        widthHeight=(280, 250),
+        sizeable=False,
+    )
+    cmds.columnLayout(adjustableColumn=True, rowSpacing=6)
+
+    cmds.text(label="随机值范围:")
+    cmds.floatFieldGrp(
+        "random_range",
+        numberOfFields=2,
+        label="Min/Max",
+        value1=0.0,
+        value2=1.0,
+    )
+    cmds.separator(height=10, style="in")
+
+    cmds.text(label="RGB通道选择:")
+    cmds.radioButtonGrp(
+        "rgb_channel",
+        labelArray3=["Red", "Green", "Blue"],
+        numberOfRadioButtons=3,
+        select=1,
+    )
+    cmds.separator(height=10, style="in")
+
+    cmds.button(
+        label="通道整体随机设置",
+        command=set_uniform_random_channel,
+        height=40,
+    )
+    cmds.button(
+        label="整体随机Alpha",
+        command=set_uniform_random_alpha,
+        height=40,
+    )
+
+    cmds.showWindow(WINDOW_NAME)
+
+
+if __name__ == "__main__":
+    create_vertex_color_ui()
